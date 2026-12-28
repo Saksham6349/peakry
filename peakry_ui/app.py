@@ -1,6 +1,7 @@
 """
 Peakry — Streamlit Web Dashboard (Deployment & Multi-User Safe)
-One-page UI: paste any video URL or upload a local video, detect highlights, generate clean shorts, preview, rename, trim, and download.
+Turn long videos or streams into clean 9:16, 16:9, or 1:1 clips using
+YouTube Most Replayed heatmaps with automatic RMS audio peak fallback.
 """
 import io
 import json
@@ -26,11 +27,28 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# --- Per-session isolated workspace (prevents concurrent users from colliding) ---
+SESSIONS_ROOT = Path("shorts_output") / "sessions"
+SESSION_TTL_SECONDS = 2 * 60 * 60  # Clean up inactive sessions after 2 hours
+
+
+def _prune_old_sessions() -> None:
+    if not SESSIONS_ROOT.exists():
+        return
+    cutoff = time.time() - SESSION_TTL_SECONDS
+    for entry in SESSIONS_ROOT.iterdir():
+        try:
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            continue
+
+
+# --- Per-session isolated workspace ---
 if "session_id" not in st.session_state:
+    _prune_old_sessions()
     st.session_state["session_id"] = uuid.uuid4().hex[:12]
 
-SESSION_OUT_DIR = Path("shorts_output") / "sessions" / st.session_state["session_id"]
+SESSION_OUT_DIR = SESSIONS_ROOT / st.session_state["session_id"]
 
 # --- Custom Styling ---
 st.markdown(
@@ -61,7 +79,6 @@ st.markdown(
         padding-bottom: 2.5rem;
     }
 
-    /* Hero Header */
     .peakry-hero {
         display: flex;
         flex-wrap: wrap;
@@ -101,7 +118,6 @@ st.markdown(
         white-space: nowrap;
     }
 
-    /* Cards */
     [data-testid="stVerticalBlockBorderWrapper"] {
         background: rgba(17, 24, 39, 0.62) !important;
         border: 1px solid rgba(255, 255, 255, 0.09) !important;
@@ -123,7 +139,6 @@ st.markdown(
         margin-bottom: 0.9rem;
     }
 
-    /* Empty state */
     .empty-state {
         border: 1.5px dashed rgba(148, 163, 184, 0.28);
         border-radius: 14px;
@@ -132,27 +147,10 @@ st.markdown(
         background: rgba(255, 255, 255, 0.02);
         margin-top: 0.5rem;
     }
-    .empty-icon {
-        font-size: 2rem;
-        margin-bottom: 0.5rem;
-    }
-    .empty-title {
-        font-size: 1rem;
-        font-weight: 700;
-        color: #e2e8f0;
-        margin-bottom: 0.35rem;
-    }
-    .empty-desc {
-        font-size: 0.86rem;
-        color: #94a3b8;
-        margin-bottom: 1.1rem;
-    }
-    .empty-steps {
-        display: flex;
-        justify-content: center;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-    }
+    .empty-icon { font-size: 2rem; margin-bottom: 0.5rem; }
+    .empty-title { font-size: 1rem; font-weight: 700; color: #e2e8f0; margin-bottom: 0.35rem; }
+    .empty-desc { font-size: 0.86rem; color: #94a3b8; margin-bottom: 1.1rem; }
+    .empty-steps { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.5rem; }
     .step-chip {
         font-size: 0.76rem;
         font-weight: 600;
@@ -163,13 +161,7 @@ st.markdown(
         padding: 0.28rem 0.7rem;
     }
 
-    /* Clip metadata pills */
-    .meta-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.45rem;
-        margin: 0.6rem 0 0.85rem 0;
-    }
+    .meta-row { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.6rem 0 0.85rem 0; }
     .meta-badge {
         font-size: 0.75rem;
         font-weight: 600;
@@ -180,7 +172,6 @@ st.markdown(
         padding: 0.25rem 0.6rem;
     }
 
-    /* Primary Button */
     button[kind="primary"] {
         width: 100%;
         height: 3.1em;
@@ -199,7 +190,6 @@ st.markdown(
         box-shadow: 0 12px 28px -8px rgba(124, 58, 237, 0.65);
     }
 
-    /* Secondary & Download Buttons */
     button[kind="secondary"],
     div[data-testid="stDownloadButton"] > button {
         width: 100%;
@@ -216,7 +206,6 @@ st.markdown(
         border-color: rgba(196, 181, 253, 0.45) !important;
     }
 
-    /* Inputs */
     .stTextInput input {
         border-radius: 10px !important;
         background: rgba(15, 23, 42, 0.78) !important;
@@ -242,7 +231,7 @@ st.markdown(
 <div class="peakry-hero">
   <div>
     <h1 class="peakry-brand">⚡ Peakry</h1>
-    <p class="peakry-tagline">Turn long streams & videos into clean, high-energy vertical shorts in seconds.</p>
+    <p class="peakry-tagline">Turn any video or stream into clean, high-energy vertical shorts in seconds.</p>
   </div>
   <div class="peakry-pills">
     <span class="peakry-pill">Most Replayed + RMS</span>
@@ -255,10 +244,9 @@ st.markdown(
 )
 
 
-# --- Detect GPU at startup (cached for instant page rendering) ---
 @st.cache_data
-def detect_gpu():
-    """Verify actual NVENC hardware encoding availability by testing a null frame."""
+def detect_gpu() -> bool:
+    """Verify actual NVENC hardware encoding availability."""
     try:
         r = subprocess.run(
             ["ffmpeg", "-f", "lavfi", "-i", "nullsrc=s=64x64:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"],
@@ -271,7 +259,35 @@ def detect_gpu():
 
 
 def _is_valid_http_url(url: str) -> bool:
-    return url.startswith("http://") or url.startswith("https://")
+    return url.startswith(("http://", "https://"))
+
+
+def _build_session_zip(clip_records: list[dict]) -> bytes:
+    """Cache zip bytes keyed by (path, mtime) to avoid rebuilding on every UI interaction."""
+    sig = tuple((r["path"], Path(r["path"]).stat().st_mtime) for r in clip_records if Path(r["path"]).exists())
+    if st.session_state.get("_zip_sig") == sig and "_zip_bytes" in st.session_state:
+        return st.session_state["_zip_bytes"]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        for r in clip_records:
+            p = Path(r["path"])
+            if p.exists():
+                zf.write(p, arcname=p.name)
+    data = buf.getvalue()
+    st.session_state["_zip_sig"] = sig
+    st.session_state["_zip_bytes"] = data
+    return data
+
+
+def _read_clip_bytes(clip_path: Path) -> bytes:
+    """Cache single-clip download bytes keyed by (path, mtime)."""
+    key = (str(clip_path), clip_path.stat().st_mtime)
+    if st.session_state.get("_dl_key") == key and "_dl_bytes" in st.session_state:
+        return st.session_state["_dl_bytes"]
+    data = clip_path.read_bytes()
+    st.session_state["_dl_key"] = key
+    st.session_state["_dl_bytes"] = data
+    return data
 
 
 use_gpu = detect_gpu()
@@ -321,13 +337,13 @@ with col1:
     with st.container(border=True):
         st.markdown(
             '<div class="card-title">1. Source & Generation</div>'
-            '<div class="card-sub">Paste a YouTube / Twitch link or upload a video file from your device.</div>',
+            '<div class="card-sub">Upload a video (most reliable on cloud) or paste a YouTube / Twitch URL.</div>',
             unsafe_allow_html=True,
         )
 
         source_type = st.radio(
             "Media Source",
-            ["Online Video URL", "Upload Video File"],
+            ["Upload Video File", "Online Video URL"],
             horizontal=True,
             label_visibility="collapsed",
         )
@@ -343,7 +359,7 @@ with col1:
             uploaded_file = st.file_uploader(
                 "Upload a video file",
                 type=["mp4", "mkv", "mov", "webm"],
-                help="Uploaded files stay isolated inside your session workspace.",
+                help="Uploaded files stay isolated inside your session and are auto-cleaned after inactivity.",
             )
 
         enable_subtitles = st.toggle(
@@ -381,7 +397,6 @@ with col1:
                 try:
                     SESSION_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-                    # Phase 1: Highlight detection (Most Replayed heatmap -> Audio Energy fallback)
                     highlights = []
                     used_source = "audio"
                     is_url = _is_valid_http_url(resolved_source)
@@ -412,8 +427,7 @@ with col1:
                         progress_bar.progress(25, text="Detecting audio energy peaks...")
                         from peakry_core.detectors.audio_detector import AudioEnergyDetector
 
-                        detector = AudioEnergyDetector()
-                        highlights = detector.detect_highlights(
+                        highlights = AudioEnergyDetector().detect_highlights(
                             resolved_source,
                             clip_duration=clip_dur,
                             top_k=target_clips,
@@ -428,20 +442,13 @@ with col1:
                             f"  • Highlight #{i}: `{h['start']}s` → `{h['end']}s` "
                             f"(peak at {h['peak_time']}s, score {h['score']})"
                         )
-                    st.session_state["last_highlights"] = highlights
-                    st.session_state["last_detection_source"] = label_src
-                    st.session_state["last_source"] = resolved_source
-                    st.session_state["last_aspect_ratio"] = aspect_ratio
-                    st.session_state["last_layout"] = layout_style
 
-                    # Phase 2: Render clips inside this user's isolated session directory
+                    # Unique prefix per run prevents overwriting clips from earlier runs in the same session
+                    run_tag = uuid.uuid4().hex[:6]
+                    prefix = f"peakry_{run_tag}"
+
                     progress_bar.progress(50, text=f"Rendering {len(highlights)} clip(s)...")
                     status_box.write(f"🎬 **Phase 2:** Cutting highlights & rendering clean {aspect_ratio} clips...")
-
-                    run_started_at = time.time() - 1.0
-                    existing_before = {
-                        p.resolve(): p.stat().st_mtime for p in SESSION_OUT_DIR.glob("*.mp4")
-                    }
 
                     with tempfile.NamedTemporaryFile(
                         mode="w", suffix=".json", delete=False, encoding="utf-8"
@@ -454,6 +461,7 @@ with col1:
                             sys.executable, "peakry.py",
                             "--source", resolved_source,
                             "--out", str(SESSION_OUT_DIR),
+                            "--prefix", prefix,
                             "--clips", str(target_clips),
                             "--duration", str(clip_dur),
                             "--layout", layout_style,
@@ -490,21 +498,29 @@ with col1:
                         Path(highlights_json_path).unlink(missing_ok=True)
 
                     if res.returncode == 0:
-                        new_clips = sorted(
-                            p for p in SESSION_OUT_DIR.glob("*.mp4")
-                            if p.resolve() not in existing_before
-                            or p.stat().st_mtime > existing_before[p.resolve()]
-                            or p.stat().st_mtime >= run_started_at
-                        )
-                        existing_session = st.session_state.get("session_clips", [])
-                        for p in new_clips:
-                            p_str = str(p)
-                            if p_str not in existing_session:
-                                existing_session.append(p_str)
-                        st.session_state["session_clips"] = existing_session
+                        records = list(st.session_state.get("clip_records", []))
+                        added = 0
+                        for idx, h in enumerate(highlights, 1):
+                            clip_path = SESSION_OUT_DIR / f"{prefix}_{idx:02d}.mp4"
+                            if clip_path.exists() and clip_path.stat().st_size > 0:
+                                records.append(
+                                    {
+                                        "path": str(clip_path),
+                                        "source": resolved_source,
+                                        "layout": layout_style,
+                                        "aspect_ratio": aspect_ratio,
+                                        "subtitles": enable_subtitles,
+                                        "detection_source": label_src,
+                                        "highlight": dict(h),
+                                    }
+                                )
+                                added += 1
+                        st.session_state["clip_records"] = records
+                        st.session_state["last_detection_source"] = label_src
+                        st.session_state["last_highlights"] = highlights
                         progress_bar.progress(100, text="Done!")
                         status_box.update(label="✅ Generation Complete", state="complete", expanded=False)
-                        st.success(f"🎉 Generated {len(new_clips)} clean clip(s)!")
+                        st.success(f"🎉 Generated {added} clip(s)!")
                         st.rerun()
                     else:
                         progress_bar.progress(100, text="Failed")
@@ -518,42 +534,50 @@ with col1:
 
 with col2:
     with st.container(border=True):
-        all_clips = [
-            Path(p) for p in st.session_state.get("session_clips", [])
-            if Path(p).exists()
+        clip_records = [
+            r for r in st.session_state.get("clip_records", [])
+            if Path(r["path"]).exists()
         ]
+        st.session_state["clip_records"] = clip_records
 
         hdr_l, hdr_r = st.columns([3, 1.1])
         with hdr_l:
             st.markdown(
                 f'<div class="card-title">2. Output Library</div>'
-                f'<div class="card-sub">{len(all_clips)} clip(s) generated in this session.</div>',
+                f'<div class="card-sub">{len(clip_records)} clip(s) generated in this session.</div>',
                 unsafe_allow_html=True,
             )
         with hdr_r:
-            if all_clips and st.button("Clear list", type="secondary"):
-                st.session_state["session_clips"] = []
+            if clip_records and st.button("Clear list", type="secondary"):
+                st.session_state["clip_records"] = []
                 st.session_state.pop("last_highlights", None)
+                st.session_state.pop("_zip_sig", None)
+                st.session_state.pop("_zip_bytes", None)
+                st.session_state.pop("_dl_key", None)
+                st.session_state.pop("_dl_bytes", None)
                 st.rerun()
 
-        if all_clips:
-            selected_clip = st.selectbox(
+        if clip_records:
+            selected_idx = st.selectbox(
                 "Choose a clip to preview",
-                all_clips,
-                format_func=lambda x: x.name,
+                range(len(clip_records)),
+                format_func=lambda i: Path(clip_records[i]["path"]).name,
                 label_visibility="collapsed",
             )
+            record = clip_records[selected_idx]
+            selected_clip = Path(record["path"])
 
-            if selected_clip and selected_clip.exists():
+            if selected_clip.exists():
                 st.video(str(selected_clip))
                 size_mb = round(selected_clip.stat().st_size / (1024 * 1024), 2)
-                active_ar = st.session_state.get("last_aspect_ratio", aspect_ratio)
+                active_ar = record["aspect_ratio"]
                 res_label = {"9:16": "1080×1920", "16:9": "1920×1080", "1:1": "1080×1080"}.get(active_ar, "1080×1920")
                 st.markdown(
                     f'<div class="meta-row">'
                     f'<span class="meta-badge">📄 {selected_clip.name}</span>'
                     f'<span class="meta-badge">💾 {size_mb} MB</span>'
                     f'<span class="meta-badge">📐 {res_label} ({active_ar})</span>'
+                    f'<span class="meta-badge">🎯 {record.get("detection_source", "Audio")}</span>'
                     f'</div>',
                     unsafe_allow_html=True,
                 )
@@ -580,97 +604,89 @@ with col2:
                                     st.warning(f"`{new_path.name}` already exists.")
                                 else:
                                     selected_clip.rename(new_path)
-                                    st.session_state["session_clips"] = [
-                                        str(new_path) if Path(p) == selected_clip else p
-                                        for p in st.session_state.get("session_clips", [])
-                                    ]
+                                    record["path"] = str(new_path)
                                     st.rerun()
 
-                # Browser-native downloads (works everywhere: local PC, mobile, cloud)
+                # Cached browser-native downloads
                 dl_l, dl_r = st.columns(2, gap="small")
                 with dl_l:
-                    with open(selected_clip, "rb") as vf:
-                        st.download_button(
-                            label="⬇️ Download Short (.mp4)",
-                            data=vf.read(),
-                            file_name=selected_clip.name,
-                            mime="video/mp4",
-                        )
+                    st.download_button(
+                        label="⬇️ Download Short (.mp4)",
+                        data=_read_clip_bytes(selected_clip),
+                        file_name=selected_clip.name,
+                        mime="video/mp4",
+                    )
                 with dl_r:
-                    zip_buf = io.BytesIO()
-                    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_STORED) as zf:
-                        for clip_file in all_clips:
-                            zf.write(clip_file, arcname=clip_file.name)
                     st.download_button(
                         label="📦 Download All (.zip)",
-                        data=zip_buf.getvalue(),
+                        data=_build_session_zip(clip_records),
                         file_name="peakry_shorts.zip",
                         mime="application/zip",
                     )
 
-                # Manual Trim / Re-cut Timing
-                last_highlights = st.session_state.get("last_highlights", [])
-                last_source = st.session_state.get("last_source", "")
-                if last_highlights and last_source:
-                    clip_idx = all_clips.index(selected_clip)
-                    if clip_idx < len(last_highlights):
-                        cur_h = last_highlights[clip_idx]
-                        with st.expander("✂️ Trim / Adjust Timing"):
-                            tr_l, tr_r = st.columns(2, gap="small")
-                            with tr_l:
-                                trim_start = st.number_input(
-                                    "Start (sec)", min_value=0.0, value=float(cur_h["start"]), step=1.0,
-                                    key=f"trim_s_{clip_idx}",
-                                )
-                            with tr_r:
-                                trim_end = st.number_input(
-                                    "End (sec)", min_value=float(trim_start) + 1.0,
-                                    value=max(float(cur_h["end"]), float(trim_start) + 1.0), step=1.0,
-                                    key=f"trim_e_{clip_idx}",
-                                )
-                            if st.button("🔁 Re-cut This Clip", type="secondary", key=f"recut_{clip_idx}"):
-                                trim_dur = round(float(trim_end) - float(trim_start), 2)
-                                trim_h = {
-                                    "start": float(trim_start),
-                                    "end": float(trim_end),
-                                    "duration": trim_dur,
-                                    "peak_time": cur_h.get("peak_time", float(trim_start)),
-                                    "score": cur_h.get("score", 1.0),
-                                }
-                                with st.spinner(f"Re-cutting ({trim_start}s → {trim_end}s)..."):
-                                    with tempfile.NamedTemporaryFile(
-                                        mode="w", suffix=".json", delete=False, encoding="utf-8"
-                                    ) as tf:
-                                        json.dump([trim_h], tf)
-                                        trim_json = tf.name
-                                    tmp_out = Path(tempfile.mkdtemp(prefix="peakry_trim_"))
-                                    try:
-                                        rc_cmd = [
-                                            sys.executable, "peakry.py",
-                                            "--source", last_source,
-                                            "--out", str(tmp_out),
-                                            "--clips", "1",
-                                            "--duration", str(trim_dur),
-                                            "--layout", st.session_state.get("last_layout", layout_style),
-                                            "--aspect-ratio", active_ar,
-                                            "--highlights-file", trim_json,
-                                        ]
-                                        if not use_gpu:
-                                            rc_cmd.append("--cpu")
-                                        rc_res = subprocess.run(rc_cmd, capture_output=True, text=True, timeout=300)
-                                        rendered = tmp_out / "peakry_01.mp4"
-                                        if rc_res.returncode == 0 and rendered.exists():
-                                            shutil.move(str(rendered), str(selected_clip))
-                                            last_highlights[clip_idx] = trim_h
-                                            st.session_state["last_highlights"] = last_highlights
-                                            st.success(f"✅ Re-cut saved ({trim_start}s → {trim_end}s)!")
-                                            st.rerun()
-                                        else:
-                                            st.error(f"Re-cut failed: {(rc_res.stderr or rc_res.stdout)[-300:]}")
-                                    finally:
-                                        Path(trim_json).unlink(missing_ok=True)
-                                        shutil.rmtree(tmp_out, ignore_errors=True)
+                # Per-clip Manual Trim / Re-cut (always matched to this exact clip's metadata)
+                cur_h = record["highlight"]
+                with st.expander("✂️ Trim / Adjust Timing"):
+                    tr_l, tr_r = st.columns(2, gap="small")
+                    with tr_l:
+                        trim_start = st.number_input(
+                            "Start (sec)", min_value=0.0, value=float(cur_h["start"]), step=1.0,
+                            key=f"trim_s_{selected_clip.name}",
+                        )
+                    with tr_r:
+                        trim_end = st.number_input(
+                            "End (sec)", min_value=float(trim_start) + 1.0,
+                            value=max(float(cur_h["end"]), float(trim_start) + 1.0), step=1.0,
+                            key=f"trim_e_{selected_clip.name}",
+                        )
+                    if st.button("🔁 Re-cut This Clip", type="secondary", key=f"recut_{selected_clip.name}"):
+                        trim_dur = round(float(trim_end) - float(trim_start), 2)
+                        trim_h = {
+                            "start": float(trim_start),
+                            "end": float(trim_end),
+                            "duration": trim_dur,
+                            "peak_time": cur_h.get("peak_time", float(trim_start)),
+                            "score": cur_h.get("score", 1.0),
+                            "source": cur_h.get("source", "manual"),
+                            "reason": "manual_trim",
+                        }
+                        with st.spinner(f"Re-cutting ({trim_start}s → {trim_end}s)..."):
+                            with tempfile.NamedTemporaryFile(
+                                mode="w", suffix=".json", delete=False, encoding="utf-8"
+                            ) as tf:
+                                json.dump([trim_h], tf)
+                                trim_json = tf.name
+                            tmp_out = Path(tempfile.mkdtemp(prefix="peakry_trim_"))
+                            try:
+                                rc_cmd = [
+                                    sys.executable, "peakry.py",
+                                    "--source", record["source"],
+                                    "--out", str(tmp_out),
+                                    "--prefix", "trim",
+                                    "--clips", "1",
+                                    "--duration", str(trim_dur),
+                                    "--layout", record["layout"],
+                                    "--aspect-ratio", record["aspect_ratio"],
+                                    "--highlights-file", trim_json,
+                                ]
+                                if not use_gpu:
+                                    rc_cmd.append("--cpu")
+                                if record.get("subtitles"):
+                                    rc_cmd.append("--subtitles")
+                                rc_res = subprocess.run(rc_cmd, capture_output=True, text=True, timeout=300)
+                                rendered = tmp_out / "trim_01.mp4"
+                                if rc_res.returncode == 0 and rendered.exists():
+                                    shutil.move(str(rendered), str(selected_clip))
+                                    record["highlight"] = trim_h
+                                    st.success(f"✅ Re-cut saved ({trim_start}s → {trim_end}s)!")
+                                    st.rerun()
+                                else:
+                                    st.error(f"Re-cut failed: {(rc_res.stderr or rc_res.stdout)[-300:]}")
+                            finally:
+                                Path(trim_json).unlink(missing_ok=True)
+                                shutil.rmtree(tmp_out, ignore_errors=True)
 
+                last_highlights = st.session_state.get("last_highlights", [])
                 if last_highlights:
                     src_tag = st.session_state.get("last_detection_source", "Audio Energy")
                     with st.expander(f"📊 Peak Score Chart ({src_tag})"):
@@ -687,8 +703,8 @@ with col2:
   <div class="empty-title">No clips yet</div>
   <div class="empty-desc">Your freshly generated shorts will appear here for instant preview & download.</div>
   <div class="empty-steps">
-    <span class="step-chip">1. Paste link or upload</span>
-    <span class="step-chip">2. Pick layout</span>
+    <span class="step-chip">1. Upload or paste link</span>
+    <span class="step-chip">2. Pick mode & ratio</span>
     <span class="step-chip">3. Generate</span>
   </div>
 </div>

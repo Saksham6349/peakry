@@ -41,7 +41,6 @@ class AudioEnergyDetector:
                 "-g",
                 "-f", "worstaudio[protocol=https][ext=m4a]/worstaudio[protocol=https]/worstaudio/ba/b",
                 "--no-playlist",
-                "--no-check-certificates",
                 str(url),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -97,7 +96,6 @@ class AudioEnergyDetector:
                     "--postprocessor-args", f"ExtractAudio:-ac 1 -ar {self.sample_rate}",
                     "-o", tmp_wav.name,
                     "--force-overwrites",
-                    "--no-check-certificates",
                     source_str,
                 ]
                 try:
@@ -129,10 +127,13 @@ class AudioEnergyDetector:
                 "-vn", "-ac", "1", "-ar", str(self.sample_rate),
                 "-f", "wav", tmp_wav.name, "-y"
             ])
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            if res.returncode != 0:
-                err = res.stderr[-200:] if res.stderr else "FFmpeg error"
-                raise RuntimeError(f"FFmpeg failed to extract audio from local file {source}: {err}")
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(f"FFmpeg timed out extracting audio from local file {source}")
+            if res.returncode != 0 or not os.path.exists(tmp_wav.name) or os.path.getsize(tmp_wav.name) < 100:
+                err = res.stderr[-250:] if res.stderr else "No audio stream found"
+                raise RuntimeError(f"Could not extract audio from local file {source} (make sure the video has an audio track): {err}")
             return tmp_wav.name
 
     def detect_highlights(
@@ -150,7 +151,7 @@ class AudioEnergyDetector:
         temp_wav = None
         try:
             # If not a raw wav file, extract audio
-            if not str(media_path).endswith(".wav"):
+            if not str(media_path).lower().endswith(".wav"):
                 temp_wav = self.extract_audio_track(media_path, duration=probe_duration)
                 audio_file = temp_wav
             else:
@@ -246,6 +247,7 @@ class AudioEnergyDetector:
                         "duration": round(end - start, 2),
                         "peak_time": round(peak_time, 2),
                         "score": round(1.0 + (score / 40.0), 2),
+                        "source": "audio",
                         "reason": "audio_energy_scream_peak"
                     })
                     used_intervals.append((start, end))

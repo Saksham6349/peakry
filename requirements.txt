@@ -1,12 +1,13 @@
 streamlit>=1.35.0
-openai-whisper
 yt-dlp
-librosa
 soundfile
 scipy
 numpy
-torch
 rich
 Pillow
+# Optional: enable burned-in clean subtitles toggle (--subtitles)
+openai-whisper
+torch
+# Optional: CLI YouTube uploader (upload_to_youtube.py)
 google-api-python-client
 google-auth-oauthlib

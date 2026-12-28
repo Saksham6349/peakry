@@ -2,16 +2,16 @@
 
 # ⚡ Peakry
 
-### Turn Long Streams & Videos Into Clean, High-Energy Vertical Shorts
+### Turn Any Video or Stream Into Clean, High-Energy Shorts
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![Peakry CI](https://github.com/Saksham6349/peakry/actions/workflows/peakry-ci.yml/badge.svg)](https://github.com/Saksham6349/peakry/actions/workflows/peakry-ci.yml)
 [![FFmpeg](https://img.shields.io/badge/Compositor-FFmpeg_HD-007808?logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
-[![NVIDIA](https://img.shields.io/badge/GPU-NVENC_Auto--Detect-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/video-codec-sdk)
 [![Streamlit](https://img.shields.io/badge/Web_UI-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 <p align="center">
-  <b>Fast, clean, watermark-free short clipping powered by RMS audio peak detection and hardware-accelerated compositing.</b>
+  <b>Fast, clean, watermark-free clipping powered by YouTube Most Replayed heatmaps and RMS audio peak detection.</b>
 </p>
 
 ---
@@ -20,13 +20,12 @@
 
 ## 📌 Overview
 
-**Peakry** is a deployment-ready, multi-user web app and CLI pipeline that scans any video file or online stream (YouTube, Twitch, etc.) for high-energy moments using sliding-window RMS decibel peak detection, cuts those highlights cleanly, and renders crisp **`9:16`**, **`16:9`**, or **`1:1`** clips — with zero watermarks and clean output by default.
+**Peakry** is a lightweight, standalone Python web app and CLI engine that finds the best moments in any video or stream and exports clean **`9:16`**, **`16:9`**, or **`1:1`** clips — zero watermarks and zero forced overlays.
 
-Key engineering highlights:
-- **Single-Pass Peak Detection**: Audio peaks are detected once in the dashboard and passed straight to `peakry.py` via `--highlights-file` (no redundant re-scanning).
-- **Clean Output (Optional Subtitles)**: Zero forced banners or messy overlays; minimal Whisper captions are strictly opt-in via a toggle (off by default).
-- **Fast Online Stream Extraction**: Uses `python -m yt_dlp` with automatic Node.js runtime detection (`--js-runtimes node`) and direct `ffmpeg` stream seeking.
-- **Multi-User & Cloud Ready**: Every visitor gets an isolated session workspace (`shorts_output/sessions/<session_id>/`), unique per-run temp folders, safe browser uploads, and native browser `.mp4` / `.zip` downloads.
+- **All-Rounder Highlight Detection**: Uses **YouTube "Most Replayed" heatmaps** when available (works even on quiet tutorials, lectures, and interviews) and automatically falls back to **RMS audio energy peaks** for uploaded videos and live reactions.
+- **Single-Pass Pipeline**: Peaks are detected once in the UI and passed to `peakry.py` via `--highlights-file`.
+- **Clean Multi-Ratio Output**: Crisp `1080×1920`, `1920×1080`, or `1080×1080` video with optional minimal subtitles (off by default).
+- **Multi-User & Cloud Safe**: Isolated per-session workspaces with automatic TTL cleanup, cached browser `.mp4` / `.zip` downloads, unique per-run filenames, and resolution-safe FFmpeg filters.
 
 ---
 
@@ -34,46 +33,43 @@ Key engineering highlights:
 
 | Feature | Description |
 | :--- | :--- |
-| **🎯 RMS Audio Peak Detection** | Analyzes waveform loudness spikes (`scipy.signal.find_peaks`) to automatically pinpoint hype moments and reactions. |
-| **⏱️ Configurable Scan Range** | Choose **First 10 min** (fastest), **First 30 min**, or **Full video**, with a **Detected Peak Energy Chart** showing timestamps & scores. |
-| **📐 Multi-Ratio Export** | Export clean **`9:16`** (`1080×1920`), **`16:9`** (`1920×1080`), or **`1:1`** (`1080×1080`) clips. |
-| **🎬 3 Layout Modes** | • **Universal Blurred Background** (`blur_background`)<br>• **Streamer Split** (`streamer_split`)<br>• **Direct Full Screen Crop** (`center_crop`) |
-| **✂️ Manual Trim / Re-cut** | Fine-tune `Start (sec)` / `End (sec)` of any clip and re-cut just that single highlight without re-scanning. |
-| **✏️ Custom Clip Naming** | Rename any generated clip (`peakry_01.mp4`) directly inside the dashboard before downloading. |
-| **💬 Optional Clean Subtitles** | Toggle on minimal Whisper subtitles (off by default) with zero hook title overlays. |
-| **📊 Live Render Progress** | Streams real-time `Clip 1/3 → Clip 2/3 → Clip 3/3` progress during rendering. |
-| **📦 Browser-Native Downloads** | One-click **Download Short (.mp4)** and **Download All (.zip)** — works on desktop, mobile, and cloud hosting. |
-| **🔒 Safe Session Isolation** | Fresh session library on open/refresh, isolated per-user upload & output folders, and strict `http://`/`https://` URL validation. |
+| **🔥 Auto Detection Mode** | **Most Replayed (YouTube)** → automatic fallback to **Audio Energy (RMS)**, or pick either mode manually. |
+| **⏱️ Scan Range + Energy Chart** | Choose **First 10 min**, **First 30 min**, or **Full video**, and inspect detected peak scores in a bar chart. |
+| **📐 Multi-Ratio Export** | Export **`9:16`** (`1080×1920`), **`16:9`** (`1920×1080`), or **`1:1`** (`1080×1080`). |
+| **🎬 3 Layout Modes** | **Blurred Background**, **Streamer Split** (relative percentage crops across any resolution), and **Full Screen Crop** (safe across landscape, square, and vertical inputs). |
+| **✂️ Per-Clip Trim / Re-cut** | Adjust `Start` / `End` on any clip and re-cut just that clip while preserving its layout, ratio, and subtitle toggle. |
+| **✏️ Custom Clip Naming** | Rename generated clips directly inside the dashboard before downloading. |
+| **💬 Optional Clean Subtitles** | Toggle on minimal cross-platform Whisper subtitles (`DejaVu Sans`, scaled to `9:16` / `16:9` / `1:1`) — off by default. |
+| **📦 Cached Downloads** | One-click **Download Short (.mp4)** and **Download All (.zip)** cached per session so UI interactions stay snappy and memory-light. |
+| **🔒 TLS & Session Safety** | Standard TLS verification enabled (no `--no-check-certificates`), strict URL checks, per-session isolation, and auto-cleanup after 2 hours of inactivity. |
 
 ---
 
-## 🏗️ Pipeline Architecture
+## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
-    A["YouTube / Twitch URL<br>or Uploaded Video"] --> B["Fast Audio Stream<br>(HLS / low-bitrate FFmpeg)"]
-    B --> C["RMS Energy Detector<br>(Peak Windows JSON)"]
-    C --> D["Direct FFmpeg Stream Cut<br>(yt-dlp -g + Node.js JS runtime)"]
+    A["Uploaded Video<br>or YouTube / Stream URL"] --> B["Smart Highlight Detector<br>(Most Replayed → RMS Audio)"]
+    B --> C["Highlight Windows JSON<br>(start, end, score, source)"]
+    C --> D["Direct FFmpeg Cut<br>(HLS-safe + multi-client yt-dlp)"]
     D --> E["Multi-Ratio Compositor<br>(NVENC GPU / libx264 CPU)"]
-    E --> F["Clean Clips<br>(peakry_01.mp4 ...)"]
-    F --> G["Peakry Web UI<br>(Preview · Trim · Rename · Download)"]
+    E --> F["Peakry Web UI<br>(Preview · Trim · Rename · ZIP)"]
 ```
 
 ---
 
 ## ⚡ Quick Start (Local)
 
-### 1. Prerequisites
+### Prerequisites
 - **Python 3.10+**
-- **FFmpeg** installed and available in your `PATH`
-- **Node.js** *(recommended)* — automatically detected by Peakry for reliable YouTube extraction via `yt-dlp --js-runtimes node`
-- *(Optional)* **NVIDIA GPU** with NVENC support for faster rendering
+- **FFmpeg** installed and on your `PATH`
+- **Node.js** *(recommended for YouTube URLs via `yt-dlp --js-runtimes node`)*
 
-### 2. Installation
+### Install & Run
 
 ```bash
-git clone <your-repo-url>
-cd clip
+git clone https://github.com/Saksham6349/peakry.git
+cd peakry
 
 python -m venv .venv_clips
 # Windows:
@@ -82,98 +78,101 @@ python -m venv .venv_clips
 source .venv_clips/bin/activate
 
 pip install -r requirements.txt
-```
-
-### 3. Run the Peakry Dashboard
-
-```bash
 python -m streamlit run peakry_ui/app.py --server.port 8501
 ```
 
 Open **http://localhost:8501** in your browser.
 
-> On Windows with `uv`-managed virtual environments, always launch via `python -m streamlit` instead of calling `streamlit.exe` directly to avoid script-trampoline path errors. Peakry already runs `yt-dlp` via `python -m yt_dlp` automatically.
+---
+
+## 🐳 Docker
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:8501**.
 
 ---
 
-## ☁️ Deploying to Streamlit Community Cloud
+## ☁️ Deploy on Streamlit Community Cloud
 
-`packages.txt` already includes `ffmpeg`, `fonts-noto-core`, and `nodejs` for reliable Linux cloud rendering and YouTube extraction.
+`packages.txt` already includes `ffmpeg`, `fonts-noto-core`, and `nodejs`.
 
-1. Push your repo to **GitHub**.
-2. Go to [share.streamlit.io](https://share.streamlit.io/) and sign in with GitHub.
-3. Click **New app** and select your repository and branch.
-4. Set **Main file path** to:
-   ```text
-   peakry_ui/app.py
-   ```
-5. Click **Deploy**.
+1. Go to **[share.streamlit.io](https://share.streamlit.io/)**.
+2. Select **`Saksham6349/peakry`**, branch **`main`**.
+3. Set **Main file path** to `peakry_ui/app.py` (or `streamlit_app.py`).
+4. Click **Deploy**.
 
-> Note: Public cloud hosts share datacenter IPs that YouTube can occasionally rate-limit. The **Upload Video File** tab always works regardless of IP limits.
+> **Note on cloud YouTube links:** Free cloud hosts share datacenter IPs that YouTube frequently throttles or blocks (`HTTP 403` / timeouts). **Upload Video File** is the default cloud input because it works reliably 100% of the time; YouTube URLs work best when running Peakry locally on your own machine.
 
 ---
 
 ## 💻 CLI Usage
 
 ```bash
-# Local video with Universal Blurred Background
-python peakry.py --source "C:/Videos/match.mp4" --layout blur_background --clips 3
+# Auto mode (Most Replayed -> RMS Audio)
+python peakry.py --source "https://www.youtube.com/watch?v=EXAMPLE" --mode auto --clips 3
 
-# YouTube / livestream URL with 9:16 Center Crop
-python peakry.py --source "https://www.youtube.com/watch?v=EXAMPLE" --layout center_crop --aspect-ratio 9:16 --clips 5 --duration 26
+# Uploaded/local video with Blurred Background
+python peakry.py --source "C:/Videos/match.mp4" --layout blur_background --aspect-ratio 9:16 --clips 3
 
-# Landscape 16:9 clip with optional clean subtitles
-python peakry.py --source "C:/Videos/podcast.mp4" --aspect-ratio 16:9 --subtitles
-
-# Force CPU rendering
-python peakry.py --source "C:/Videos/sample.mp4" --cpu
+# 16:9 landscape clip with optional clean subtitles
+python peakry.py --source "C:/Videos/podcast.mp4" --aspect-ratio 16:9 --subtitles --cpu
 ```
 
-### CLI Options
+### CLI Flags
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--source` | *(required)* | Local video path or online stream/video URL |
-| `--out` | `shorts_output/peakry` | Output folder for rendered `peakry_XX.mp4` clips |
-| `--clips` | `3` | Number of highlights to extract |
+| `--source` | *(required)* | Local video path or `http://`/`https://` URL |
+| `--out` | `shorts_output/peakry` | Output directory |
+| `--prefix` | `peakry` | Output filename prefix |
+| `--clips` | `3` | Number of clips to generate |
 | `--duration` | `26.0` | Target duration per clip (seconds) |
+| `--mode` | `auto` | `auto`, `heatmap`, or `audio` |
 | `--layout` | `blur_background` | `blur_background`, `streamer_split`, or `center_crop` |
 | `--aspect-ratio` | `9:16` | `9:16`, `16:9`, or `1:1` |
-| `--subtitles` | `false` | Enable optional clean burned-in Whisper subtitles |
-| `--cpu` | `false` | Force `libx264` CPU encoding instead of NVENC |
-| `--highlights-file` | `None` | Path to a precomputed JSON highlights file to skip re-scanning audio |
+| `--subtitles` | `false` | Enable optional clean burned-in subtitles |
+| `--cpu` | `false` | Force `libx264` CPU encoding |
+| `--highlights-file` | `None` | Precomputed JSON highlights file |
 
 ---
 
-## 📁 Key Project Files
+## 📁 Project Structure
 
 ```text
-clip/
-├── peakry.py                          # CLI pipeline (single-pass cutting + clean multi-ratio render)
+peakry/
+├── peakry.py                          # CLI pipeline
+├── streamlit_app.py                   # Streamlit Cloud entrypoint -> peakry_ui/app.py
 ├── peakry_ui/
-│   └── app.py                         # Peakry dark studio Streamlit dashboard (multi-user safe)
+│   └── app.py                         # Dark studio Streamlit dashboard
 ├── peakry_core/
 │   ├── detectors/
-│   │   └── audio_detector.py          # Fast HLS/FFmpeg RMS audio peak detector
+│   │   ├── heatmap_detector.py        # YouTube Most Replayed heatmap detector
+│   │   ├── audio_detector.py          # Vectorized RMS audio peak detector
+│   │   └── chat_detector.py           # Chat velocity detector
 │   ├── renderers/
-│   │   └── video_renderer.py          # 9:16 / 16:9 / 1:1 NVENC/CPU compositor
+│   │   └── video_renderer.py          # Multi-ratio FFmpeg NVENC/CPU compositor
 │   └── transcribers/
-│       └── whisper_transcriber.py     # Optional clean Whisper subtitle generator
-├── packages.txt                       # Cloud system deps (ffmpeg, fonts-noto-core, nodejs)
-├── requirements.txt                   # Python dependencies
-├── backend/                           # SupoClip FastAPI backend & async workers
-├── frontend/                          # SupoClip Next.js web app
-├── mcp/                               # MCP server client
-└── docker-compose.yml                 # Full-stack Docker setup
+│       └── whisper_transcriber.py     # Optional resolution-aware ASS subtitles
+├── tests/
+│   └── test_peakry.py                 # Unit tests
+├── .github/workflows/peakry-ci.yml    # Fast syntax + pytest CI
+├── Dockerfile                         # Lightweight Python + FFmpeg + Node.js image
+├── docker-compose.yml                 # One-command container launch
+├── packages.txt                       # Streamlit Cloud system dependencies
+└── requirements.txt                   # Python dependencies
 ```
 
 ---
 
-## 🔧 Troubleshooting
+## 🧪 Testing
 
-- **`HTTP Error 403: Forbidden` on YouTube URLs**: Ensure **Node.js** is installed and on your `PATH`. Peakry automatically passes `--js-runtimes node` to `yt-dlp`.
-- **`uv trampoline failed to canonicalize script path`**: Run via `python -m streamlit run peakry_ui/app.py`.
-- **No GPU detected**: Peakry automatically falls back to CPU (`libx264`) without needing any manual toggle.
+```bash
+python -m py_compile peakry.py streamlit_app.py peakry_ui/app.py peakry_core/detectors/audio_detector.py peakry_core/detectors/heatmap_detector.py peakry_core/renderers/video_renderer.py peakry_core/transcribers/whisper_transcriber.py
+pytest -v tests/
+```
 
 ---
 

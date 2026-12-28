@@ -24,7 +24,6 @@ class HeatmapDetector:
             "--dump-single-json",
             "--skip-download",
             "--no-playlist",
-            "--no-check-certificates",
             str(url),
         ]
         try:
@@ -93,6 +92,7 @@ class HeatmapDetector:
                     "peak_time": peak_time,
                     "score": score,
                     "source": "heatmap",
+                    "reason": "youtube_most_replayed",
                 }
             )
             if len(selected) >= top_k:
