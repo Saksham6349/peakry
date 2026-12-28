@@ -1,0 +1,53 @@
+.env.local
+.DS_Store
+__pycache__
+*.egg-info
+.coverage
+.next/
+logs/
+temp/
+.env
+*.m4a
+frontend/e2e/.seed.json
+frontend/playwright-report/
+frontend/test-results/
+
+# local demo / scratch artifacts (not for the repo)
+backend/demo_clips/
+backend/demo_clips_*.log
+backend/run_demo.py
+
+# Private deployment settings and provider research
+.env.*
+!.env.example
+output/provider-guide*/
+docs/youtube-provider-registry*.json
+
+# Local agent checkouts
+.claude/worktrees/
+
+# AutoClip & YouTube OAuth Credentials (CRITICAL: DO NOT COMMIT)
+client_secret.json
+youtube_token*.json
+youtube_token.json
+
+# Local Virtual Environments
+.venv_clips/
+.venv/
+
+# Generated Media & Large Files
+shorts_output/
+*.mp4
+*.mkv
+*.webm
+*.wav
+*.ass
+temp_*/
+audio_rms.txt
+
+# Personal archive & user data (DO NOT COMMIT)
+_personal_channel_archive/
+_processing_archive/
+
+# Temporary video processing scratch
+_temp_work/
