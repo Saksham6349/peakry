@@ -95,3 +95,22 @@ def test_video_renderer_filters_are_safe_across_ratios() -> None:
 
     f_11 = VideoRenderer.build_filter_complex("blur_background", "1:1")
     assert "1080:1080" in f_11
+
+
+def test_ytdlp_base_cmd_supports_proxy_and_temp_cookies(monkeypatch) -> None:
+    from peakry_core.ytdlp_utils import ytdlp_base_cmd
+
+    monkeypatch.setenv("PEAKRY_PROXY_URL", "http://proxy.example.com:8080")
+    monkeypatch.setenv("PEAKRY_COOKIES_TXT", "# Netscape HTTP Cookie File\n")
+    monkeypatch.delenv("PEAKRY_COOKIES_FILE", raising=False)
+
+    cookie_path = None
+    with ytdlp_base_cmd() as cmd:
+        assert "--proxy" in cmd
+        assert "http://proxy.example.com:8080" in cmd
+        assert "--cookies" in cmd
+        cookie_path = Path(cmd[cmd.index("--cookies") + 1])
+        assert cookie_path.exists()
+
+    assert cookie_path is not None and not cookie_path.exists()
+

@@ -8,26 +8,24 @@ import subprocess
 import sys
 from typing import Dict, List
 
+from peakry_core.ytdlp_utils import ytdlp_base_cmd
+
 
 class HeatmapDetector:
     """Extracts top-replayed segments directly from YouTube's heatmap metadata."""
 
-    def __init__(self) -> None:
-        self.ytdlp_cmd = [sys.executable, "-m", "yt_dlp"]
-        if shutil.which("node"):
-            self.ytdlp_cmd.extend(["--js-runtimes", "node"])
-
     def fetch_heatmap(self, url: str) -> tuple[list[dict], float]:
         """Return (heatmap_points, total_duration_seconds). Returns ([], 0.0) if unavailable."""
-        cmd = [
-            *self.ytdlp_cmd,
-            "--dump-single-json",
-            "--skip-download",
-            "--no-playlist",
-            str(url),
-        ]
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+            with ytdlp_base_cmd() as base_cmd:
+                cmd = [
+                    *base_cmd,
+                    "--dump-single-json",
+                    "--skip-download",
+                    "--no-playlist",
+                    str(url),
+                ]
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
         except subprocess.TimeoutExpired:
             return [], 0.0
 

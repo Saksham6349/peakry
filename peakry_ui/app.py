@@ -5,6 +5,7 @@ YouTube Most Replayed heatmaps with automatic RMS audio peak fallback.
 """
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -47,6 +48,16 @@ def _prune_old_sessions() -> None:
 if "session_id" not in st.session_state:
     _prune_old_sessions()
     st.session_state["session_id"] = uuid.uuid4().hex[:12]
+
+# --- Optional yt-dlp network config from Streamlit Secrets (never logged/displayed) ---
+for _secret_key in ("PEAKRY_PROXY_URL", "PEAKRY_COOKIES_TXT", "PEAKRY_COOKIES_FILE"):
+    if not os.environ.get(_secret_key):
+        try:
+            _val = st.secrets.get(_secret_key)
+            if _val:
+                os.environ[_secret_key] = str(_val)
+        except Exception:
+            pass
 
 SESSION_OUT_DIR = SESSIONS_ROOT / st.session_state["session_id"]
 

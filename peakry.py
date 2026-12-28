@@ -13,6 +13,7 @@ from rich.table import Table
 from peakry_core.detectors.audio_detector import AudioEnergyDetector
 from peakry_core.detectors.heatmap_detector import HeatmapDetector
 from peakry_core.renderers.video_renderer import VideoRenderer
+from peakry_core.ytdlp_utils import ytdlp_base_cmd
 
 console = Console()
 
@@ -125,15 +126,12 @@ def run_pipeline(
     # 2. Process each highlight in an isolated per-run temp directory
     tmp_scratch = Path(tempfile.mkdtemp(prefix="peakry_"))
 
-    ytdlp_cmd = [sys.executable, "-m", "yt_dlp"]
-    if shutil.which("node"):
-        ytdlp_cmd.extend(["--js-runtimes", "node"])
-
     src_str = str(source_url_or_file)
     is_remote = src_str.startswith(("http://", "https://"))
-    stream_urls = _resolve_stream_urls(ytdlp_cmd, src_str) if is_remote else []
 
     try:
+      with ytdlp_base_cmd() as ytdlp_cmd:
+        stream_urls = _resolve_stream_urls(ytdlp_cmd, src_str) if is_remote else []
         for idx, h in enumerate(highlights, 1):
             console.print(f"\n[bold yellow]🎬 Processing Highlight #{idx} ({h['start']}s -> {h['end']}s)...[/bold yellow]")
 
