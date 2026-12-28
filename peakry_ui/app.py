@@ -245,7 +245,7 @@ st.markdown(
     <p class="peakry-tagline">Turn long streams & videos into clean, high-energy vertical shorts in seconds.</p>
   </div>
   <div class="peakry-pills">
-    <span class="peakry-pill">RMS Peak Detection</span>
+    <span class="peakry-pill">Most Replayed + RMS</span>
     <span class="peakry-pill">Multi-Ratio Export</span>
     <span class="peakry-pill">Clean Output</span>
   </div>
@@ -278,30 +278,41 @@ use_gpu = detect_gpu()
 
 # ===================== TOP CONFIGURATION BAR =====================
 with st.container(border=True):
-    cfg1, cfg2, cfg3, cfg4, cfg5 = st.columns([1.45, 0.65, 0.8, 0.7, 0.7], gap="medium")
+    cfg1, cfg2, cfg3, cfg4, cfg5, cfg6 = st.columns([1.25, 1.05, 0.58, 0.72, 0.62, 0.62], gap="small")
     with cfg1:
         layout_style = st.selectbox(
-            "Short Composition Layout",
+            "Layout",
             ["blur_background", "streamer_split", "center_crop"],
             format_func=lambda x: {
-                "blur_background": "Universal Blurred Background",
-                "streamer_split": "Streamer Split (Cam + Content)",
-                "center_crop": "Direct Full Screen Crop",
+                "blur_background": "Blurred Background",
+                "streamer_split": "Streamer Split",
+                "center_crop": "Full Screen Crop",
             }[x],
         )
     with cfg2:
-        aspect_ratio = st.selectbox("Aspect Ratio", ["9:16", "16:9", "1:1"], index=0)
+        detection_mode = st.selectbox(
+            "Detection Mode",
+            ["auto", "heatmap", "audio"],
+            index=0,
+            format_func=lambda x: {
+                "auto": "Auto (Replayed → Audio)",
+                "heatmap": "Most Replayed (YouTube)",
+                "audio": "Audio Energy (RMS)",
+            }[x],
+        )
     with cfg3:
+        aspect_ratio = st.selectbox("Ratio", ["9:16", "16:9", "1:1"], index=0)
+    with cfg4:
         scan_label = st.selectbox(
             "Scan Range",
             ["First 10 min", "First 30 min", "Full video"],
             index=0,
         )
         scan_duration = {"First 10 min": 600, "First 30 min": 1800, "Full video": None}[scan_label]
-    with cfg4:
-        clip_dur = st.slider("Duration (s)", min_value=15, max_value=30, value=26)
     with cfg5:
-        target_clips = st.slider("Highlights", min_value=1, max_value=20, value=3)
+        clip_dur = st.slider("Duration (s)", min_value=15, max_value=30, value=26)
+    with cfg6:
+        target_clips = st.slider("Clips", min_value=1, max_value=20, value=3)
 
 # ===================== MAIN CONTENT =====================
 col1, col2 = st.columns([1.08, 0.92], gap="large")
@@ -370,27 +381,55 @@ with col1:
                 try:
                     SESSION_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-                    # Phase 1: Audio peak detection
-                    status_box.write("🔍 **Phase 1:** Scanning audio for excitement peaks (RMS energy analysis)...")
-                    progress_bar.progress(25, text="Detecting audio energy peaks...")
+                    # Phase 1: Highlight detection (Most Replayed heatmap -> Audio Energy fallback)
+                    highlights = []
+                    used_source = "audio"
+                    is_url = _is_valid_http_url(resolved_source)
 
-                    from peakry_core.detectors.audio_detector import AudioEnergyDetector
+                    if is_url and detection_mode in ("auto", "heatmap"):
+                        status_box.write("🔥 **Phase 1:** Checking YouTube **Most Replayed** heatmap...")
+                        progress_bar.progress(20, text="Checking Most Replayed heatmap...")
+                        from peakry_core.detectors.heatmap_detector import HeatmapDetector
 
-                    detector = AudioEnergyDetector()
-                    highlights = detector.detect_highlights(
-                        resolved_source,
-                        clip_duration=clip_dur,
-                        top_k=target_clips,
-                        probe_duration=scan_duration,
-                    )
+                        highlights = HeatmapDetector().detect_highlights(
+                            resolved_source,
+                            clip_duration=clip_dur,
+                            top_k=target_clips,
+                        )
+                        if highlights:
+                            used_source = "heatmap"
+                            status_box.write(f"🔥 Found **{len(highlights)} Most Replayed** peak moment(s)!")
+                        elif detection_mode == "heatmap":
+                            raise RuntimeError(
+                                "No YouTube 'Most Replayed' heatmap is available for this video yet. "
+                                "Switch Detection Mode to 'Auto (Replayed → Audio)' or 'Audio Energy (RMS)'."
+                            )
+                        else:
+                            status_box.write("ℹ️ No Most Replayed heatmap found — falling back to **Audio Energy (RMS)**...")
 
-                    status_box.write(f"🎯 **Found {len(highlights)} peak moments:**")
+                    if not highlights:
+                        status_box.write("🔍 **Phase 1:** Scanning audio for excitement peaks (RMS energy analysis)...")
+                        progress_bar.progress(25, text="Detecting audio energy peaks...")
+                        from peakry_core.detectors.audio_detector import AudioEnergyDetector
+
+                        detector = AudioEnergyDetector()
+                        highlights = detector.detect_highlights(
+                            resolved_source,
+                            clip_duration=clip_dur,
+                            top_k=target_clips,
+                            probe_duration=scan_duration,
+                        )
+                        used_source = "audio"
+
+                    label_src = "Most Replayed" if used_source == "heatmap" else "Audio Energy"
+                    status_box.write(f"🎯 **Selected {len(highlights)} moment(s) via {label_src}:**")
                     for i, h in enumerate(highlights, 1):
                         status_box.write(
                             f"  • Highlight #{i}: `{h['start']}s` → `{h['end']}s` "
                             f"(peak at {h['peak_time']}s, score {h['score']})"
                         )
                     st.session_state["last_highlights"] = highlights
+                    st.session_state["last_detection_source"] = label_src
                     st.session_state["last_source"] = resolved_source
                     st.session_state["last_aspect_ratio"] = aspect_ratio
                     st.session_state["last_layout"] = layout_style
@@ -633,7 +672,8 @@ with col2:
                                         shutil.rmtree(tmp_out, ignore_errors=True)
 
                 if last_highlights:
-                    with st.expander("📊 Detected Peak Energy Chart"):
+                    src_tag = st.session_state.get("last_detection_source", "Audio Energy")
+                    with st.expander(f"📊 Peak Score Chart ({src_tag})"):
                         chart_data = {
                             f"#{i} ({h['peak_time']}s)": h["score"]
                             for i, h in enumerate(last_highlights, 1)

@@ -11,6 +11,7 @@ from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from peakry_core.detectors.audio_detector import AudioEnergyDetector
+from peakry_core.detectors.heatmap_detector import HeatmapDetector
 from peakry_core.renderers.video_renderer import VideoRenderer
 
 console = Console()
@@ -26,6 +27,7 @@ def run_pipeline(
     highlights_file: str | None = None,
     aspect_ratio: str = "9:16",
     enable_subtitles: bool = False,
+    detection_mode: str = "auto",
 ):
     console.print(Panel.fit(
         "[bold cyan]⚡ Peakry Pipeline[/bold cyan]\n"
@@ -41,13 +43,25 @@ def run_pipeline(
         with open(highlights_file, "r", encoding="utf-8") as hf:
             highlights = json.load(hf)
     else:
-        with console.status("[bold green]🔍 Step 1: Scanning Audio Energy & Scream Decibel Peaks...", spinner="dots"):
-            detector = AudioEnergyDetector()
-            highlights = detector.detect_highlights(
-                source_url_or_file,
-                clip_duration=clip_duration,
-                top_k=num_clips
-            )
+        highlights = []
+        is_url = str(source_url_or_file).startswith(("http://", "https://"))
+        if is_url and detection_mode in ("auto", "heatmap"):
+            with console.status("[bold cyan]🔥 Step 1: Checking YouTube Most Replayed heatmap...", spinner="dots"):
+                highlights = HeatmapDetector().detect_highlights(
+                    source_url_or_file,
+                    clip_duration=clip_duration,
+                    top_k=num_clips,
+                )
+        if not highlights:
+            if detection_mode == "heatmap":
+                raise RuntimeError("No YouTube Most Replayed heatmap found for this URL. Use --mode auto or --mode audio.")
+            with console.status("[bold green]🔍 Step 1: Scanning Audio Energy & Scream Decibel Peaks...", spinner="dots"):
+                detector = AudioEnergyDetector()
+                highlights = detector.detect_highlights(
+                    source_url_or_file,
+                    clip_duration=clip_duration,
+                    top_k=num_clips,
+                )
 
     table = Table(title="🎯 Detected High-Energy Moments", header_style="bold magenta")
     table.add_column("Clip #", style="dim", width=8)
@@ -205,6 +219,7 @@ def main():
     parser.add_argument("--highlights-file", default=None, help="Optional JSON file of precomputed highlights to skip re-scanning audio")
     parser.add_argument("--aspect-ratio", default="9:16", choices=["9:16", "16:9", "1:1"], help="Output aspect ratio")
     parser.add_argument("--subtitles", action="store_true", help="Enable optional clean burned-in subtitles (off by default)")
+    parser.add_argument("--mode", default="auto", choices=["auto", "heatmap", "audio"], help="Highlight detection mode: auto (Most Replayed -> Audio), heatmap, or audio")
     args = parser.parse_args()
 
     run_pipeline(
@@ -218,6 +233,7 @@ def main():
         highlights_file=args.highlights_file,
         aspect_ratio=args.aspect_ratio,
         enable_subtitles=args.subtitles,
+        detection_mode=args.mode,
     )
 
 if __name__ == "__main__":
