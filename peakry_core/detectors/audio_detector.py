@@ -28,20 +28,29 @@ class AudioEnergyDetector:
 
     def resolve_stream_audio_url(self, url: str) -> str:
         """Resolves raw direct audio stream URL from YouTube/Twitch via yt-dlp."""
-        cmd = [
-            *self.ytdlp_cmd,
-            "-g",
-            "-f", "233/234/worstaudio[ext=m4a]/worstaudio/ba/b",
-            "--no-playlist",
-            "--no-check-certificates",
-            str(url)
+        attempts = [
+            [],
+            ["--extractor-args", "youtube:player_client=android_vr"],
+            ["--extractor-args", "youtube:player_client=mweb"],
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        if res.returncode == 0:
-            lines = [l.strip() for l in res.stdout.splitlines() if l.strip().startswith("http")]
-            if lines:
-                return lines[-1]
-        raise RuntimeError(f"Failed to resolve audio stream from online URL: {url}\n{res.stderr[-300:] if res.stderr else ''}")
+        last_err = ""
+        for extra_args in attempts:
+            cmd = [
+                *self.ytdlp_cmd,
+                *extra_args,
+                "-g",
+                "-f", "worstaudio[ext=m4a]/worstaudio/ba/b",
+                "--no-playlist",
+                "--no-check-certificates",
+                str(url),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if res.returncode == 0:
+                lines = [l.strip() for l in res.stdout.splitlines() if l.strip().startswith("http")]
+                if lines:
+                    return lines[-1]
+            last_err = res.stderr[-300:] if res.stderr else last_err
+        raise RuntimeError(f"Failed to resolve audio stream from online URL: {url}\n{last_err}")
 
     def extract_audio_track(self, source: Union[str, Path], duration: float = None, offset: float = 0.0) -> str:
         """Extracts mono 16kHz audio from a local video or online stream."""
@@ -57,7 +66,7 @@ class AudioEnergyDetector:
                 input_target = self.resolve_stream_audio_url(source_str)
                 ffmpeg_cmd = [
                     "ffmpeg", "-ss", str(offset),
-                    "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                     "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
                     "-t", str(probe_dur),
                     "-i", input_target,
@@ -71,26 +80,35 @@ class AudioEnergyDetector:
             except Exception as e:
                 fast_err = str(e)
 
-            # 2. Fallback: direct yt-dlp low-bitrate audio download (no slow --download-sections)
-            cmd = [
-                *self.ytdlp_cmd,
-                "-f", "233/234/worstaudio[ext=m4a]/worstaudio/ba/b",
-                "--no-playlist",
-                "-x",
-                "--audio-format", "wav",
-                "--postprocessor-args", f"ExtractAudio:-ac 1 -ar {self.sample_rate}",
-                "-o", tmp_wav.name,
-                "--force-overwrites",
-                "--no-check-certificates",
-                source_str
-            ]
-            try:
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-                if res.returncode == 0 and os.path.exists(tmp_wav.name) and os.path.getsize(tmp_wav.name) > 1000:
-                    return tmp_wav.name
-                err_detail = res.stderr[-300:] if res.stderr else fast_err
-            except subprocess.TimeoutExpired:
-                err_detail = f"Audio download timed out ({fast_err})"
+            # 2. Fallback: direct yt-dlp low-bitrate audio download (tries default then android_vr client)
+            err_detail = fast_err
+            for extra_args in ([], ["--extractor-args", "youtube:player_client=android_vr"]):
+                cmd = [
+                    *self.ytdlp_cmd,
+                    *extra_args,
+                    "-f", "worstaudio[ext=m4a]/worstaudio/ba/b",
+                    "--no-playlist",
+                    "-x",
+                    "--audio-format", "wav",
+                    "--postprocessor-args", f"ExtractAudio:-ac 1 -ar {self.sample_rate}",
+                    "-o", tmp_wav.name,
+                    "--force-overwrites",
+                    "--no-check-certificates",
+                    source_str,
+                ]
+                try:
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                    if res.returncode == 0 and os.path.exists(tmp_wav.name) and os.path.getsize(tmp_wav.name) > 1000:
+                        return tmp_wav.name
+                    err_detail = res.stderr[-300:] if res.stderr else err_detail
+                except subprocess.TimeoutExpired:
+                    err_detail = f"Audio download timed out ({err_detail})"
+
+            if "403" in err_detail or "Forbidden" in err_detail:
+                raise RuntimeError(
+                    "YouTube blocked this server's IP (HTTP 403). "
+                    "Switch to the 'Upload Video File' option above to upload the video directly — it works reliably every time."
+                )
             raise RuntimeError(f"Failed to extract audio from {source_str}: {err_detail}")
         else:
             # Local video file
