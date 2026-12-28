@@ -39,7 +39,7 @@ class AudioEnergyDetector:
                 *self.ytdlp_cmd,
                 *extra_args,
                 "-g",
-                "-f", "worstaudio[ext=m4a]/worstaudio/ba/b",
+                "-f", "worstaudio[protocol=https][ext=m4a]/worstaudio[protocol=https]/worstaudio/ba/b",
                 "--no-playlist",
                 "--no-check-certificates",
                 str(url),
@@ -64,15 +64,19 @@ class AudioEnergyDetector:
             # 1. Fast path: resolve direct lowest-bitrate audio URL and stream only probe_dur via ffmpeg
             try:
                 input_target = self.resolve_stream_audio_url(source_str)
+                is_hls = ".m3u8" in input_target or "hls_playlist" in input_target
                 ffmpeg_cmd = [
                     "ffmpeg", "-ss", str(offset),
                     "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                ]
+                if not is_hls:
+                    ffmpeg_cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+                ffmpeg_cmd.extend([
                     "-t", str(probe_dur),
                     "-i", input_target,
                     "-vn", "-ac", "1", "-ar", str(self.sample_rate),
                     "-f", "wav", tmp_wav.name, "-y"
-                ]
+                ])
                 res_fast = subprocess.run(ffmpeg_cmd, capture_output=True, text=True, timeout=90)
                 if res_fast.returncode == 0 and os.path.exists(tmp_wav.name) and os.path.getsize(tmp_wav.name) > 1000:
                     return tmp_wav.name
@@ -86,7 +90,7 @@ class AudioEnergyDetector:
                 cmd = [
                     *self.ytdlp_cmd,
                     *extra_args,
-                    "-f", "worstaudio[ext=m4a]/worstaudio/ba/b",
+                    "-f", "worstaudio[protocol=https][ext=m4a]/worstaudio[protocol=https]/worstaudio/ba/b",
                     "--no-playlist",
                     "-x",
                     "--audio-format", "wav",
@@ -108,6 +112,11 @@ class AudioEnergyDetector:
                 raise RuntimeError(
                     "YouTube blocked this server's IP (HTTP 403). "
                     "Switch to the 'Upload Video File' option above to upload the video directly — it works reliably every time."
+                )
+            if "timed out" in err_detail.lower():
+                raise RuntimeError(
+                    "Audio extraction timed out on this stream (common on long YouTube livestreams on cloud hosting). "
+                    "Try a shorter video or use the 'Upload Video File' option above."
                 )
             raise RuntimeError(f"Failed to extract audio from {source_str}: {err_detail}")
         else:
