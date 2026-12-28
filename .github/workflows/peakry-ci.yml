@@ -27,4 +27,6 @@ jobs:
         run: python -m py_compile peakry.py streamlit_app.py peakry_ui/app.py peakry_core/detectors/audio_detector.py peakry_core/detectors/heatmap_detector.py peakry_core/renderers/video_renderer.py peakry_core/transcribers/whisper_transcriber.py
 
       - name: Run unit tests
-        run: pytest -v tests/
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -v tests/
